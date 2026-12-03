@@ -144,28 +144,43 @@ export default function SalesCalendar({ onSelectDayForFilter }) {
           </div>
         </div>
 
-        {/* Botões de Navegação de Mês */}
+        {/* Botões de Navegação de Mês (Todos os meses com vendas + Mês Atual) */}
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => setTargetMonth(prevBrazilMonth)}
-            className={`px-3 py-1.5 text-xs font-bold rounded-xl transition border ${
-              targetMonth === prevBrazilMonth
-                ? 'bg-[#f5b800] text-black border-[#f5b800] shadow-md'
-                : 'bg-[#181a24] text-gray-300 hover:text-white border-[#272938]'
-            }`}
-          >
-            {prevMonthShortName}
-          </button>
-          <button
-            onClick={() => setTargetMonth(currentBrazilMonth)}
-            className={`px-3 py-1.5 text-xs font-bold rounded-xl transition border ${
-              targetMonth === currentBrazilMonth
-                ? 'bg-emerald-500 text-black border-emerald-500 shadow-md'
-                : 'bg-[#181a24] text-gray-300 hover:text-white border-[#272938]'
-            }`}
-          >
-            {currentMonthShortName} (Mês Atual)
-          </button>
+          {(data?.availableMonths && data.availableMonths.length > 0
+            ? data.availableMonths
+            : [
+                { month: prevBrazilMonth, salesCount: null },
+                { month: currentBrazilMonth, salesCount: null }
+              ]
+          ).map((item) => {
+            const [mYear, mNumStr] = item.month.split('-');
+            const mName = MONTH_NAMES[parseInt(mNumStr, 10) - 1] || item.month;
+            const isCurrent = item.month === currentBrazilMonth;
+            const isSelected = targetMonth === item.month;
+            const showYear = mYear !== String(curY);
+            const countSuffix = item.salesCount !== null && item.salesCount !== undefined
+              ? ` (${item.salesCount}v)`
+              : '';
+            const label = isCurrent
+              ? `${mName} (Atual${item.salesCount ? ` · ${item.salesCount}v` : ''})`
+              : `${mName}${showYear ? `/${mYear.slice(-2)}` : ''}${countSuffix}`;
+
+            return (
+              <button
+                key={item.month}
+                onClick={() => setTargetMonth(item.month)}
+                className={`px-3 py-1.5 text-xs font-bold rounded-xl transition border ${
+                  isSelected
+                    ? isCurrent
+                      ? 'bg-emerald-500 text-black border-emerald-500 shadow-md'
+                      : 'bg-[#f5b800] text-black border-[#f5b800] shadow-md'
+                    : 'bg-[#181a24] text-gray-300 hover:text-white border-[#272938]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
 
           <div className="flex items-center bg-[#181a24] border border-[#272938] rounded-xl p-1">
             <button

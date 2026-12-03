@@ -1153,10 +1153,27 @@ app.get('/api/metrics/calendar', async (req, res) => {
   const dailyAverage = daysWithSales > 0 ? Math.round((totalNetProfit / daysWithSales) * 100) / 100 : 0;
   const dailyGrossAverage = daysWithSales > 0 ? Math.round((totalGross / daysWithSales) * 100) / 100 : 0;
 
+  // Lista todos os meses disponíveis que possuem vendas (mais o mês atual) para os botões rápidos
+  const monthCounts = {};
+  const currentMonthKey = todayStr.substring(0, 7);
+  monthCounts[currentMonthKey] = 0;
+  paidSales.forEach(s => {
+    const rawDate = s.createdAt || s.date;
+    if (!rawDate) return;
+    const mKey = getBrazilDateStr(rawDate).substring(0, 7);
+    if (mKey) {
+      monthCounts[mKey] = (monthCounts[mKey] || 0) + 1;
+    }
+  });
+  const availableMonths = Object.keys(monthCounts)
+    .sort()
+    .map(mKey => ({ month: mKey, salesCount: monthCounts[mKey] }));
+
   res.json({
     month: targetMonth,
     daysInMonth,
     days: daysArray,
+    availableMonths,
     summary: {
       totalNetProfit,
       totalGross,
