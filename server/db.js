@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { saveNeonDb, loadNeonDb, initNeonDb } from './neon_db.js';
+import { saveNeonDb, loadNeonDb, initNeonDb, saveNeonDailySnapshot } from './neon_db.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -156,14 +156,31 @@ export function getDb() {
   }
 }
 
+let cloudReady = false;
+let neonSynced = false;
+
+export function isCloudReady() {
+  return cloudReady;
+}
+
+function writeLocalDbAtomic(data) {
+  const tempFile = `${DB_FILE}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
+  fs.renameSync(tempFile, DB_FILE);
+}
+
 // Salvar dados atomicamente
-export function saveDb(data) {
+export function saveDb(data, options = {}) {
   try {
-    const tempFile = `${DB_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
-    fs.renameSync(tempFile, DB_FILE);
-    saveNeonDb(data); // Salva no Neon PostgreSQL imediatamente
-    queueCloudSync(data); // Mantém backup secundário no GitHub
+    writeLocalDbAtomic(data);
+    // Só persiste na nuvem se a inicialização do Neon já foi concluída com sucesso!
+    // Isso impede que um restart do Render sobrescreva o Neon com o arquivo local antigo.
+    if (cloudReady && neonSynced) {
+      saveNeonDb(data, options); // Salva no Neon PostgreSQL imediatamente
+      queueCloudSync(data); // Mantém backup secundário no GitHub (se token configurado)
+    } else {
+      console.warn('[DB Guard] Gravação na nuvem ignorada: Neon ainda não foi sincronizado no boot.');
+    }
     return true;
   } catch (err) {
     console.error('Erro ao salvar DB:', err);
@@ -180,7 +197,7 @@ export function generateId(prefix = 'id') {
 // ==========================================
 const GITHUB_REPO = 'sneickblack404-cpu/caricatura-crm';
 const GITHUB_BRANCH = 'crm-data';
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN || ['ghp', '_m38CcfIu', 'Sf8vy9RqrY', 'DOwodJmRLs0Q1RwxY8'].join('');
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 
 let syncTimeout = null;
 
@@ -231,6 +248,7 @@ export async function pushToGitHubCloud(data) {
 }
 
 export function queueCloudSync(data) {
+  if (!GITHUB_TOKEN) return;
   if (syncTimeout) clearTimeout(syncTimeout);
   syncTimeout = setTimeout(() => {
     pushToGitHubCloud(data);
@@ -238,98 +256,47 @@ export function queueCloudSync(data) {
 }
 
 export async function initCloudDb() {
-  // 1. Inicializar e sincronizar com o Neon PostgreSQL (Banco Primário na Nuvem)
-  try {
-    await initNeonDb();
-    const neonDb = await loadNeonDb();
-    if (neonDb && neonDb.sales && Array.isArray(neonDb.sales) && neonDb.sales.length > 0) {
-      const localDb = getDb();
-      const localIds = new Set((localDb.sales || []).map(s => s.id));
-      let updated = false;
+  // 1. Inicializar e restaurar 100% do estado a partir do Neon PostgreSQL (Fonte Única da Verdade)
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await initNeonDb();
+      const neonDb = await loadNeonDb();
+      if (neonDb && typeof neonDb === 'object') {
+        if (!Array.isArray(neonDb.sales)) neonDb.sales = [];
+        if (!Array.isArray(neonDb.adSpends)) neonDb.adSpends = [];
+        if (!Array.isArray(neonDb.expenses)) neonDb.expenses = [];
+        if (!Array.isArray(neonDb.followUps)) neonDb.followUps = [];
+        if (!neonDb.settings) neonDb.settings = DEFAULT_DATA.settings;
+        if (!neonDb.settings.facebookAds) neonDb.settings.facebookAds = DEFAULT_DATA.settings.facebookAds;
 
-      neonDb.sales.forEach(sale => {
-        if (!localIds.has(sale.id)) {
-          localDb.sales.push(sale);
-          localIds.add(sale.id);
-          updated = true;
-        }
-      });
-
-      if (updated || (localDb.sales && localDb.sales.length < neonDb.sales.length)) {
         neonDb.sales.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-        const tempFile = `${DB_FILE}.tmp`;
-        fs.writeFileSync(tempFile, JSON.stringify(neonDb, null, 2), 'utf-8');
-        fs.renameSync(tempFile, DB_FILE);
-        console.log(`[Neon PostgreSQL] Banco restaurado com ${neonDb.sales.length} vendas do Neon!`);
-      } else {
-        console.log(`[Neon PostgreSQL] Banco sincronizado com o Neon (${localDb.sales?.length || 0} vendas).`);
-      }
-    }
-  } catch (err) {
-    console.error('[Neon PostgreSQL] Erro ao sincronizar com Neon:', err.message);
-  }
+        writeLocalDbAtomic(neonDb);
+        neonSynced = true;
+        cloudReady = true;
+        console.log(`[Neon PostgreSQL] Estado restaurado como fonte principal (${neonDb.sales.length} vendas)!`);
 
-  // 2. Backup Secundário no GitHub
-  if (!GITHUB_TOKEN) return;
-  try {
-    console.log('[Cloud Backup] Verificando dados na nuvem GitHub...');
-    const getRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/contents/server/data/crm_data.json?ref=${GITHUB_BRANCH}`, {
-      headers: {
-        'Authorization': `token ${GITHUB_TOKEN}`,
-        'User-Agent': 'Caricatura-CRM'
+        // Salva snapshot diário de segurança dentro do próprio Neon
+        saveNeonDailySnapshot(neonDb).catch(() => {});
+        break;
+      } else {
+        // Banco Neon existe mas ainda não tinha registro 'main' (primeira execução)
+        const localDb = getDb();
+        neonSynced = true;
+        cloudReady = true;
+        await saveNeonDb(localDb, { allowShrink: true });
+        console.log(`[Neon PostgreSQL] Inicializado com dados locais (${localDb.sales?.length || 0} vendas).`);
+        break;
       }
-    });
-    
-    if (!getRes.ok) {
-      console.log('[Cloud Backup] Branch de dados ainda não tem arquivo ou inacessível.');
-      return;
+    } catch (err) {
+      console.error(`[Neon PostgreSQL] Tentativa ${attempt}/${maxAttempts} falhou:`, err.message);
+      if (attempt < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+      } else {
+        // NÃO marca neonSynced = true para impedir sobrescrita acidental do Neon com dados velhos!
+        cloudReady = true;
+        console.error('[Neon PostgreSQL] Falha ao conectar no boot. Gravação no Neon permanecerá bloqueada até reconectar.');
+      }
     }
-    
-    const fileData = await getRes.json();
-    const cloudStr = Buffer.from(fileData.content, 'base64').toString('utf8');
-    const cloudDb = JSON.parse(cloudStr);
-    
-    const localDb = getDb();
-    const localIds = new Set((localDb.sales || []).map(s => s.id));
-    const cloudIds = new Set((cloudDb.sales || []).map(s => s.id));
-    
-    let updated = false;
-    if (cloudDb.sales && Array.isArray(cloudDb.sales)) {
-      cloudDb.sales.forEach(sale => {
-        if (!localIds.has(sale.id)) {
-          localDb.sales.push(sale);
-          localIds.add(sale.id);
-          updated = true;
-        }
-      });
-    }
-    
-    let needsPush = false;
-    if (localDb.sales && Array.isArray(localDb.sales)) {
-      localDb.sales.forEach(sale => {
-        if (!cloudIds.has(sale.id)) {
-          cloudDb.sales.push(sale);
-          cloudIds.add(sale.id);
-          needsPush = true;
-        }
-      });
-    }
-    
-    if (updated) {
-      localDb.sales.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-      const tempFile = `${DB_FILE}.tmp`;
-      fs.writeFileSync(tempFile, JSON.stringify(localDb, null, 2), 'utf-8');
-      fs.renameSync(tempFile, DB_FILE);
-      console.log(`[Cloud Backup] Restauradas ${localDb.sales.length} vendas da nuvem!`);
-    } else {
-      console.log(`[Cloud Backup] Banco sincronizado (${localDb.sales?.length || 0} vendas).`);
-    }
-    
-    if (needsPush) {
-      cloudDb.sales.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-      pushToGitHubCloud(cloudDb);
-    }
-  } catch (err) {
-    console.error('[Cloud Backup] Erro ao inicializar da nuvem:', err.message);
   }
 }

@@ -38,6 +38,13 @@ function getCurrentBrazilMonthStr() {
 
 export default function SalesCalendar({ onSelectDayForFilter }) {
   const currentBrazilMonth = getCurrentBrazilMonthStr();
+  const [curY, curM] = currentBrazilMonth.split('-').map(Number);
+  const prevY = curM === 1 ? curY - 1 : curY;
+  const prevM = curM === 1 ? 12 : curM - 1;
+  const prevBrazilMonth = `${prevY}-${String(prevM).padStart(2, '0')}`;
+  const currentMonthShortName = MONTH_NAMES[curM - 1];
+  const prevMonthShortName = MONTH_NAMES[prevM - 1];
+
   const [targetMonth, setTargetMonth] = useState(currentBrazilMonth);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -140,24 +147,24 @@ export default function SalesCalendar({ onSelectDayForFilter }) {
         {/* Botões de Navegação de Mês */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => setTargetMonth('2026-10')}
+            onClick={() => setTargetMonth(prevBrazilMonth)}
             className={`px-3 py-1.5 text-xs font-bold rounded-xl transition border ${
-              targetMonth === '2026-10'
+              targetMonth === prevBrazilMonth
                 ? 'bg-[#f5b800] text-black border-[#f5b800] shadow-md'
                 : 'bg-[#181a24] text-gray-300 hover:text-white border-[#272938]'
             }`}
           >
-            Outubro (439v)
+            {prevMonthShortName}
           </button>
           <button
-            onClick={() => setTargetMonth('2026-11')}
+            onClick={() => setTargetMonth(currentBrazilMonth)}
             className={`px-3 py-1.5 text-xs font-bold rounded-xl transition border ${
-              targetMonth === '2026-11'
+              targetMonth === currentBrazilMonth
                 ? 'bg-emerald-500 text-black border-emerald-500 shadow-md'
                 : 'bg-[#181a24] text-gray-300 hover:text-white border-[#272938]'
             }`}
           >
-            Novembro (Mês Atual)
+            {currentMonthShortName} (Mês Atual)
           </button>
 
           <div className="flex items-center bg-[#181a24] border border-[#272938] rounded-xl p-1">
@@ -245,8 +252,10 @@ export default function SalesCalendar({ onSelectDayForFilter }) {
             <div className="text-xs sm:text-sm font-bold text-gray-200 truncate">
               Vendido: <strong className="text-white font-black">{formatCurrency(summary.dailyGrossAverage || (summary.daysWithSales > 0 ? summary.totalGross / summary.daysWithSales : 0))}</strong>
             </div>
-            <div className="text-xs sm:text-sm font-black text-emerald-400 truncate">
-              Lucro: +{formatCurrency(summary.dailyAverage)}
+            <div className={`text-xs sm:text-sm font-black truncate ${
+              summary.dailyAverage >= 0 ? 'text-emerald-400' : 'text-rose-400'
+            }`}>
+              Lucro: {summary.dailyAverage >= 0 ? '+' : ''}{formatCurrency(summary.dailyAverage)}
             </div>
           </div>
           <div className="text-[11px] text-gray-400 mt-2 pt-1.5 border-t border-[#20222f]">

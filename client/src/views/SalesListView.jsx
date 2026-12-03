@@ -166,14 +166,14 @@ export default function SalesListView({
             onChange={(e) => setPeriod && setPeriod(e.target.value)}
             className="w-full bg-[#181a24] border border-[#2c2f42] rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-[#f5b800]"
           >
-            <option value="all">Todo o Histórico (708 vendas)</option>
+            <option value="all">Todo o Histórico ({sales.length} vendas)</option>
             <option value="hoje">Hoje</option>
             <option value="ontem">Ontem</option>
             <option value="7d">Últimos 7 dias</option>
             <option value="15d">Últimos 15 dias</option>
             <option value="30d">Últimos 30 dias</option>
-            <option value="este_mes">Este Mês (Novembro)</option>
-            <option value="mes_passado">Mês Passado (Outubro)</option>
+            <option value="este_mes">Este Mês</option>
+            <option value="mes_passado">Mês Passado</option>
           </select>
         </div>
 

@@ -128,13 +128,17 @@ app.post('/api/auth/login', (req, res) => {
 // 2. Informações de Inicialização (Bootstrap)
 app.get('/api/bootstrap', (req, res) => {
   const db = getDb();
-  // Assegura meta diária de R$ 160 para todos
+  // Assegura meta diária de R$ 160 para todos (só grava se realmente houver alteração)
+  let changed = false;
   db.users.forEach(u => {
     if (!u.dailyGoal || u.dailyGoal === 500 || u.dailyGoal === 700 || u.dailyGoal === 1000) {
       u.dailyGoal = 160.00;
+      changed = true;
     }
   });
-  saveDb(db);
+  if (changed) {
+    saveDb(db);
+  }
 
   const safeUsers = db.users.map(({ password, ...u }) => u);
   res.json({
@@ -285,7 +289,7 @@ app.post('/api/sales', (req, res) => {
 app.delete('/api/sales/:id', (req, res) => {
   const db = getDb();
   db.sales = db.sales.filter(s => s.id !== req.params.id);
-  saveDb(db);
+  saveDb(db, { allowShrink: true });
   res.json({ success: true });
 });
 
@@ -547,6 +551,8 @@ function getMetaPeriodParams(period, startDate, endDate) {
       return { date_preset: 'last_90d' };
     case 'ano':
       return { date_preset: 'this_year' };
+    case 'all':
+      return { date_preset: 'maximum' };
     case 'personalizado': {
       if (startDate && endDate) {
         let safeStart = startDate > todayStr ? todayStr : startDate;
@@ -1400,7 +1406,18 @@ app.get('*', (req, res) => {
   }
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Caricatura CRM Server rodando em http://0.0.0.0:${PORT}`);
-  initCloudDb().catch(err => console.error('Cloud DB init error:', err));
-});
+async function startServer() {
+  // Carrega e restaura o banco da nuvem (Neon) ANTES de abrir o servidor HTTP
+  // para impedir qualquer requisição de ler ou sobrescrever o Neon com o JSON local antigo.
+  try {
+    await initCloudDb();
+  } catch (err) {
+    console.error('Cloud DB init error:', err);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Caricatura CRM Server rodando em http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
