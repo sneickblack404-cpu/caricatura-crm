@@ -1,12 +1,40 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Sparkles, Lock, User, ArrowRight, ShieldCheck, Sun, Moon } from 'lucide-react';
 import { api } from '../api';
+
+const DEFAULT_LOGIN_PROFILES = [
+  { username: 'gustavo', name: 'Gustavo', title: 'CEO', role: 'admin' },
+  { username: 'luis', name: 'Luis Henrique', title: 'Atendente', role: 'attendant' },
+  { username: 'david', name: 'David Marques', title: 'Atendente', role: 'attendant' },
+  { username: 'guilherme', name: 'Guilherme Teixeira', title: 'Atendente', role: 'attendant' },
+  { username: 'pedro', name: 'Pedro Oliveira', title: 'Atendente', role: 'attendant' },
+  { username: 'waslan', name: 'Waslan Noah', title: 'Atendente', role: 'attendant' }
+];
 
 export default function LoginView({ onLoginSuccess, theme = 'dark', onToggleTheme }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [profiles, setProfiles] = useState(DEFAULT_LOGIN_PROFILES);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    api.getUsers()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          const active = list
+            .filter((u) => u && u.active !== false && u.username)
+            .map((u) => ({
+              username: u.username,
+              name: u.username === 'gustavo' ? 'Gustavo' : (u.name || u.username),
+              title: u.title || (u.role === 'admin' ? 'CEO' : 'Atendente'),
+              role: u.role || 'attendant'
+            }));
+          if (active.length > 0) setProfiles(active);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -151,60 +179,30 @@ export default function LoginView({ onLoginSuccess, theme = 'dark', onToggleThem
               Selecione o seu perfil para preencher:
             </p>
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => selectProfile('gustavo')}
-                className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
-                  username === 'gustavo'
-                    ? 'border-[#f5b800] bg-[#f5b800]/10 ring-1 ring-[#f5b800]'
-                    : isDark ? 'bg-[#181a24] hover:bg-[#202230] border-[#272938]' : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
-                }`}
-              >
-                <div>
-                  <span className="font-bold text-[#f5b800] block text-xs">Gustavo</span>
-                  <span className="text-[10px] text-gray-400">CEO</span>
-                </div>
-                <ShieldCheck className="w-4 h-4 text-[#f5b800]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectProfile('luis')}
-                className={`p-2.5 rounded-xl border text-left transition ${
-                  username === 'luis'
-                    ? 'border-[#f5b800] bg-[#f5b800]/10 ring-1 ring-[#f5b800]'
-                    : isDark ? 'bg-[#181a24] hover:bg-[#202230] border-[#272938]' : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
-                }`}
-              >
-                <span className="font-bold block text-xs">Luis Henrique</span>
-                <span className="text-[10px] text-gray-400">Atendente</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectProfile('david')}
-                className={`p-2.5 rounded-xl border text-left transition ${
-                  username === 'david'
-                    ? 'border-[#f5b800] bg-[#f5b800]/10 ring-1 ring-[#f5b800]'
-                    : isDark ? 'bg-[#181a24] hover:bg-[#202230] border-[#272938]' : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
-                }`}
-              >
-                <span className="font-bold block text-xs">David Marques</span>
-                <span className="text-[10px] text-gray-400">Atendente</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectProfile('guilherme')}
-                className={`p-2.5 rounded-xl border text-left transition ${
-                  username === 'guilherme'
-                    ? 'border-[#f5b800] bg-[#f5b800]/10 ring-1 ring-[#f5b800]'
-                    : isDark ? 'bg-[#181a24] hover:bg-[#202230] border-[#272938]' : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
-                }`}
-              >
-                <span className="font-bold block text-xs">Guilherme</span>
-                <span className="text-[10px] text-gray-400">Atendente</span>
-              </button>
+              {profiles.map((prof) => {
+                const isAdmin = prof.role === 'admin' || prof.username === 'gustavo';
+                const isSelected = username === prof.username;
+                return (
+                  <button
+                    key={prof.username}
+                    type="button"
+                    onClick={() => selectProfile(prof.username)}
+                    className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
+                      isSelected
+                        ? 'border-[#f5b800] bg-[#f5b800]/10 ring-1 ring-[#f5b800]'
+                        : isDark ? 'bg-[#181a24] hover:bg-[#202230] border-[#272938]' : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className={`font-bold block text-xs truncate ${isAdmin ? 'text-[#f5b800]' : ''}`}>
+                        {prof.name}
+                      </span>
+                      <span className="text-[10px] text-gray-400">{prof.title}</span>
+                    </div>
+                    {isAdmin && <ShieldCheck className="w-4 h-4 text-[#f5b800] shrink-0" />}
+                  </button>
+                );
+              })}
             </div>
             <p className="text-[10px] text-gray-500 text-center mt-2.5">
               🔒 Digite sua senha individual no campo de senha para entrar.

@@ -117,7 +117,7 @@ export const DEFAULT_DATA = {
       id: 'user-guilherme',
       username: 'guilherme',
       password: '01020304',
-      name: 'Guilherme',
+      name: 'Guilherme Teixeira',
       title: 'Atendente',
       role: 'attendant',
       avatar: 'G',
@@ -126,7 +126,41 @@ export const DEFAULT_DATA = {
       phone: '',
       commissionRate: 20,
       dailyGoal: 160.00, // Meta diária de R$ 160,00!
-      monthlyGoal: 4800.00,
+      monthlyGoal: 15000.00,
+      sessionVersion: 2,
+      active: true
+    },
+    {
+      id: 'user-pedro',
+      username: 'pedro',
+      password: '1234pedro',
+      name: 'Pedro Oliveira',
+      title: 'Atendente',
+      role: 'attendant',
+      avatar: 'P',
+      color: '#8B5CF6',
+      themeColor: 'azul',
+      phone: '',
+      commissionRate: 20,
+      dailyGoal: 160.00,
+      monthlyGoal: 15000.00,
+      sessionVersion: 2,
+      active: true
+    },
+    {
+      id: 'user-waslan',
+      username: 'waslan',
+      password: 'noah1234',
+      name: 'Waslan Noah',
+      title: 'Atendente',
+      role: 'attendant',
+      avatar: 'W',
+      color: '#14B8A6',
+      themeColor: 'verde',
+      phone: '',
+      commissionRate: 20,
+      dailyGoal: 160.00,
+      monthlyGoal: 15000.00,
       sessionVersion: 2,
       active: true
     }
@@ -255,6 +289,64 @@ export function queueCloudSync(data) {
   }, 4000);
 }
 
+function ensureTeamUsers(db) {
+  if (!Array.isArray(db.users)) db.users = [];
+  let changed = false;
+
+  // Renomeia apenas o nome de exibição do Guilherme para "Guilherme Teixeira"
+  const guilherme = db.users.find(u => u.id === 'user-guilherme' || u.username === 'guilherme');
+  if (guilherme && guilherme.name === 'Guilherme') {
+    guilherme.name = 'Guilherme Teixeira';
+    changed = true;
+  }
+
+  // Garante o novo atendente Pedro Oliveira sem alterar vendas ou histórico
+  if (!db.users.some(u => u.id === 'user-pedro' || u.username === 'pedro')) {
+    db.users.push({
+      id: 'user-pedro',
+      username: 'pedro',
+      password: '1234pedro',
+      name: 'Pedro Oliveira',
+      title: 'Atendente',
+      role: 'attendant',
+      avatar: 'P',
+      color: '#8B5CF6',
+      themeColor: 'azul',
+      phone: '',
+      commissionRate: 20,
+      dailyGoal: 160.00,
+      monthlyGoal: 15000.00,
+      sessionVersion: 2,
+      active: true
+    });
+    changed = true;
+  }
+
+  // Garante o novo atendente Waslan Noah sem alterar vendas ou histórico
+  if (!db.users.some(u => u.id === 'user-waslan' || u.username === 'waslan')) {
+    db.users.push({
+      id: 'user-waslan',
+      username: 'waslan',
+      password: 'noah1234',
+      name: 'Waslan Noah',
+      title: 'Atendente',
+      role: 'attendant',
+      avatar: 'W',
+      color: '#14B8A6',
+      themeColor: 'verde',
+      phone: '',
+      commissionRate: 20,
+      dailyGoal: 160.00,
+      monthlyGoal: 15000.00,
+      sessionVersion: 2,
+      active: true
+    });
+    changed = true;
+  }
+
+  return changed;
+}
+
 export async function initCloudDb() {
   // 1. Inicializar e restaurar 100% do estado a partir do Neon PostgreSQL (Fonte Única da Verdade)
   const maxAttempts = 3;
@@ -270,11 +362,17 @@ export async function initCloudDb() {
         if (!neonDb.settings) neonDb.settings = DEFAULT_DATA.settings;
         if (!neonDb.settings.facebookAds) neonDb.settings.facebookAds = DEFAULT_DATA.settings.facebookAds;
 
+        const usersChanged = ensureTeamUsers(neonDb);
         neonDb.sales.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
         writeLocalDbAtomic(neonDb);
         neonSynced = true;
         cloudReady = true;
         console.log(`[Neon PostgreSQL] Estado restaurado como fonte principal (${neonDb.sales.length} vendas)!`);
+
+        if (usersChanged) {
+          await saveNeonDb(neonDb);
+          console.log('[Neon PostgreSQL] Novos atendentes sincronizados sem alterar histórico de vendas.');
+        }
 
         // Salva snapshot diário de segurança dentro do próprio Neon
         saveNeonDailySnapshot(neonDb).catch(() => {});

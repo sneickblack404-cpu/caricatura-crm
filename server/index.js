@@ -148,11 +148,59 @@ app.get('/api/bootstrap', (req, res) => {
   });
 });
 
+// Health check leve para keep-alive (sem tocar no banco)
+app.get('/api/health', (req, res) => {
+  res.status(200).json({ ok: true });
+});
+
 // 3. Usuários / Atendentes
 app.get('/api/users', (req, res) => {
   const db = getDb();
   const safeUsers = db.users.map(({ password, ...u }) => u);
   res.json(safeUsers);
+});
+
+app.post('/api/users', (req, res) => {
+  const db = getDb();
+  const { name, username, password, phone = '', role = 'attendant', commissionRate = 20, dailyGoal = 160, monthlyGoal = 15000, color } = req.body;
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: 'Nome é obrigatório' });
+  }
+  const cleanName = name.trim();
+  const generatedUsername = (username || cleanName.split(/\s+/)[0])
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_.-]/g, '');
+
+  if (db.users.some(u => u.username?.toLowerCase() === generatedUsername)) {
+    return res.status(400).json({ error: 'Já existe um usuário com esse login' });
+  }
+
+  const palette = ['#8B5CF6', '#14B8A6', '#F59E0B', '#3B82F6', '#10B981', '#EC4899'];
+  const newUser = {
+    id: generateId('user'),
+    username: generatedUsername,
+    password: String(password || '1234').trim(),
+    name: cleanName,
+    title: role === 'admin' ? 'CEO' : 'Atendente',
+    role,
+    avatar: cleanName[0].toUpperCase(),
+    color: color || palette[db.users.length % palette.length],
+    themeColor: 'amarelo',
+    phone: String(phone || '').replace(/\D/g, ''),
+    commissionRate: Number(commissionRate) || 20,
+    dailyGoal: Number(dailyGoal) || 160,
+    monthlyGoal: Number(monthlyGoal) || 15000,
+    sessionVersion: 2,
+    active: true
+  };
+
+  db.users.push(newUser);
+  saveDb(db);
+  const { password: _, ...safeUser } = newUser;
+  res.status(201).json(safeUser);
 });
 
 // Atualizar perfil (personalizável com nome, telefone e cor de destaque)
