@@ -169,21 +169,29 @@ export const DEFAULT_DATA = {
   followUps: []
 };
 
-// Carregar ou inicializar banco
+let cachedDb = null;
+
+// Carregar ou inicializar banco (com cache em memória RAM para respostas instantâneas)
 export function getDb() {
+  if (cachedDb) {
+    return cachedDb;
+  }
   try {
     if (!fs.existsSync(DB_FILE)) {
       fs.writeFileSync(DB_FILE, JSON.stringify(DEFAULT_DATA, null, 2), 'utf-8');
-      return DEFAULT_DATA;
+      cachedDb = JSON.parse(JSON.stringify(DEFAULT_DATA));
+      return cachedDb;
     }
     const content = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(content);
     // Garantir que campos novos existam
     if (!parsed.adSpends) parsed.adSpends = [];
+    if (!parsed.settings) parsed.settings = JSON.parse(JSON.stringify(DEFAULT_DATA.settings));
     if (!parsed.settings.facebookAds) {
-      parsed.settings.facebookAds = DEFAULT_DATA.settings.facebookAds;
+      parsed.settings.facebookAds = JSON.parse(JSON.stringify(DEFAULT_DATA.settings.facebookAds));
     }
-    return parsed;
+    cachedDb = parsed;
+    return cachedDb;
   } catch (err) {
     console.error('Erro ao ler DB:', err);
     return DEFAULT_DATA;
@@ -198,6 +206,7 @@ export function isCloudReady() {
 }
 
 function writeLocalDbAtomic(data) {
+  cachedDb = data;
   const tempFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
   fs.renameSync(tempFile, DB_FILE);
