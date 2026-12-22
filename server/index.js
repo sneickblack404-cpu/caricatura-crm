@@ -34,6 +34,11 @@ app.use(express.static(clientDistPath));
 
 // Helper de fuso horário de Brasília (UTC-3)
 function getBrazilDateStr(d = new Date()) {
+  // Se já for uma data pura 'YYYY-MM-DD' (ex: expenses.date, adSpends.date),
+  // retorna direto para não virar dia anterior ao converter 00:00 UTC para UTC-3!
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim())) {
+    return d.trim();
+  }
   const dateObj = typeof d === 'string' || typeof d === 'number' ? new Date(d) : d;
   if (isNaN(dateObj.getTime())) return '';
   return new Intl.DateTimeFormat('fr-CA', { timeZone: 'America/Sao_Paulo' }).format(dateObj);
@@ -49,7 +54,9 @@ function filterByPeriod(items, period, startDateStr, endDateStr, dateField = 'cr
     const rawDate = item[dateField] || item.date || item.createdAt;
     if (!rawDate) return false;
     const itemBrazilDateStr = getBrazilDateStr(rawDate);
-    const itemTime = new Date(rawDate).getTime();
+    const itemTime = typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.trim())
+      ? new Date(`${rawDate.trim()}T12:00:00-03:00`).getTime()
+      : new Date(rawDate).getTime();
     
     switch (period) {
       case 'hoje': {

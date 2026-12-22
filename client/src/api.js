@@ -256,6 +256,9 @@ export const api = {
 };
 
 export function getBrazilTodayStr(d = new Date()) {
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim())) {
+    return d.trim();
+  }
   const dateObj = typeof d === 'string' || typeof d === 'number' ? new Date(d) : d;
   if (isNaN(dateObj.getTime())) return '';
   return new Intl.DateTimeFormat('fr-CA', { timeZone: 'America/Sao_Paulo' }).format(dateObj);
