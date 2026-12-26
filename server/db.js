@@ -7,9 +7,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'crm_data.json');
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!IS_VERCEL && !fs.existsSync(DATA_DIR)) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  } catch (err) {
+    console.warn('[DB] Aviso ao criar pasta data local:', err.message);
+  }
 }
 
 export const DEFAULT_DATA = {
@@ -200,16 +205,33 @@ export function getDb() {
 
 let cloudReady = false;
 let neonSynced = false;
+let lastNeonLoadAt = 0;
+let initPromise = null;
+let pendingSaveCount = 0;
+let pendingNeonSave = Promise.resolve();
 
 export function isCloudReady() {
   return cloudReady;
 }
 
+export function hasPendingSave() {
+  return pendingSaveCount > 0;
+}
+
+export async function flushPendingSave() {
+  await pendingNeonSave;
+}
+
 function writeLocalDbAtomic(data) {
   cachedDb = data;
-  const tempFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
-  fs.renameSync(tempFile, DB_FILE);
+  if (IS_VERCEL) return;
+  try {
+    const tempFile = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tempFile, DB_FILE);
+  } catch (err) {
+    console.warn('[DB] Aviso ao gravar arquivo local:', err.message);
+  }
 }
 
 // Salvar dados atomicamente
@@ -217,10 +239,21 @@ export function saveDb(data, options = {}) {
   try {
     writeLocalDbAtomic(data);
     // Só persiste na nuvem se a inicialização do Neon já foi concluída com sucesso!
-    // Isso impede que um restart do Render sobrescreva o Neon com o arquivo local antigo.
+    // Isso impede que um restart sobrescreva o Neon com o arquivo local antigo.
     if (cloudReady && neonSynced) {
-      saveNeonDb(data, options); // Salva no Neon PostgreSQL imediatamente
-      queueCloudSync(data); // Mantém backup secundário no GitHub (se token configurado)
+      pendingSaveCount += 1;
+      const savePromise = Promise.resolve(saveNeonDb(data, options))
+        .catch((err) => {
+          console.error('[DB] Erro ao persistir no Neon:', err?.message || err);
+        })
+        .finally(() => {
+          pendingSaveCount = Math.max(0, pendingSaveCount - 1);
+        });
+      pendingNeonSave = savePromise;
+      lastNeonLoadAt = Date.now();
+      if (!IS_VERCEL) {
+        queueCloudSync(data); // Mantém backup secundário no GitHub (se token configurado)
+      }
     } else {
       console.warn('[DB Guard] Gravação na nuvem ignorada: Neon ainda não foi sincronizado no boot.');
     }
@@ -356,6 +389,49 @@ function ensureTeamUsers(db) {
   return changed;
 }
 
+function normalizeLoadedDb(neonDb) {
+  if (!Array.isArray(neonDb.sales)) neonDb.sales = [];
+  if (!Array.isArray(neonDb.adSpends)) neonDb.adSpends = [];
+  if (!Array.isArray(neonDb.expenses)) neonDb.expenses = [];
+  if (!Array.isArray(neonDb.followUps)) neonDb.followUps = [];
+  if (!neonDb.settings) neonDb.settings = JSON.parse(JSON.stringify(DEFAULT_DATA.settings));
+  if (!neonDb.settings.facebookAds) neonDb.settings.facebookAds = JSON.parse(JSON.stringify(DEFAULT_DATA.settings.facebookAds));
+  const usersChanged = ensureTeamUsers(neonDb);
+  neonDb.sales.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  return usersChanged;
+}
+
+export async function ensureFreshCloudDb(forceReload = false) {
+  if (!neonSynced) {
+    if (!initPromise) {
+      initPromise = initCloudDb().finally(() => {
+        initPromise = null;
+      });
+    }
+    await initPromise;
+    if (!neonSynced && IS_VERCEL) {
+      throw new Error('Falha ao sincronizar com o banco Neon.');
+    }
+    return;
+  }
+
+  if (!IS_VERCEL) return;
+
+  // Em ambiente serverless (Vercel), recarrega do Neon em toda mutação (POST/PUT/DELETE)
+  // ou quando o cache em RAM tem mais de 1.5s, evitando dados desatualizados entre instâncias.
+  if (forceReload || Date.now() - lastNeonLoadAt > 1500) {
+    if (pendingSaveCount > 0) {
+      await flushPendingSave();
+    }
+    const neonDb = await loadNeonDb();
+    if (neonDb && typeof neonDb === 'object') {
+      normalizeLoadedDb(neonDb);
+      cachedDb = neonDb;
+      lastNeonLoadAt = Date.now();
+    }
+  }
+}
+
 export async function initCloudDb() {
   // 1. Inicializar e restaurar 100% do estado a partir do Neon PostgreSQL (Fonte Única da Verdade)
   const maxAttempts = 3;
@@ -364,18 +440,11 @@ export async function initCloudDb() {
       await initNeonDb();
       const neonDb = await loadNeonDb();
       if (neonDb && typeof neonDb === 'object') {
-        if (!Array.isArray(neonDb.sales)) neonDb.sales = [];
-        if (!Array.isArray(neonDb.adSpends)) neonDb.adSpends = [];
-        if (!Array.isArray(neonDb.expenses)) neonDb.expenses = [];
-        if (!Array.isArray(neonDb.followUps)) neonDb.followUps = [];
-        if (!neonDb.settings) neonDb.settings = DEFAULT_DATA.settings;
-        if (!neonDb.settings.facebookAds) neonDb.settings.facebookAds = DEFAULT_DATA.settings.facebookAds;
-
-        const usersChanged = ensureTeamUsers(neonDb);
-        neonDb.sales.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        const usersChanged = normalizeLoadedDb(neonDb);
         writeLocalDbAtomic(neonDb);
         neonSynced = true;
         cloudReady = true;
+        lastNeonLoadAt = Date.now();
         console.log(`[Neon PostgreSQL] Estado restaurado como fonte principal (${neonDb.sales.length} vendas)!`);
 
         if (usersChanged) {
@@ -386,19 +455,22 @@ export async function initCloudDb() {
         // Salva snapshot diário de segurança dentro do próprio Neon
         saveNeonDailySnapshot(neonDb).catch(() => {});
         break;
-      } else {
+      } else if (!IS_VERCEL) {
         // Banco Neon existe mas ainda não tinha registro 'main' (primeira execução)
         const localDb = getDb();
         neonSynced = true;
         cloudReady = true;
+        lastNeonLoadAt = Date.now();
         await saveNeonDb(localDb, { allowShrink: true });
         console.log(`[Neon PostgreSQL] Inicializado com dados locais (${localDb.sales?.length || 0} vendas).`);
         break;
+      } else {
+        throw new Error('Registro principal (main) não encontrado no Neon PostgreSQL.');
       }
     } catch (err) {
       console.error(`[Neon PostgreSQL] Tentativa ${attempt}/${maxAttempts} falhou:`, err.message);
       if (attempt < maxAttempts) {
-        await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+        await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
       } else {
         // NÃO marca neonSynced = true para impedir sobrescrita acidental do Neon com dados velhos!
         cloudReady = true;

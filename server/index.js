@@ -4,7 +4,7 @@ import compression from 'compression';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getDb, saveDb, generateId, initCloudDb } from './db.js';
+import { getDb, saveDb, generateId, initCloudDb, ensureFreshCloudDb, flushPendingSave, hasPendingSave } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,9 +28,41 @@ app.use(cors({
 app.use(compression());
 app.use(express.json());
 
-// Servir frontend compilado se existir
+// Em modo serverless (Vercel), garante sincronização com o Neon antes da rota
+// e aguarda a conclusão de qualquer gravação no Neon antes de encerrar a resposta.
+if (process.env.VERCEL) {
+  app.use('/api', async (req, res, next) => {
+    if (req.path === '/health') return next();
+    try {
+      const isMutation = req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
+      await ensureFreshCloudDb(isMutation);
+    } catch (err) {
+      console.error('[Vercel DB Sync] Erro ao conectar no Neon:', err.message);
+      return res.status(503).json({ error: 'Erro temporário ao conectar ao banco de dados. Tente novamente.' });
+    }
+
+    const origJson = res.json.bind(res);
+    const origSend = res.send.bind(res);
+    let flushed = false;
+    const wrapSend = (fn) => (body) => {
+      if (flushed || !hasPendingSave()) return fn(body);
+      flushed = true;
+      flushPendingSave()
+        .catch((err) => console.error('[Vercel DB Flush] Erro:', err?.message || err))
+        .finally(() => fn(body));
+      return res;
+    };
+    res.json = wrapSend(origJson);
+    res.send = wrapSend(origSend);
+    next();
+  });
+}
+
+// Servir frontend compilado se existir (no Render/local; na Vercel o CDN serve client/dist)
 const clientDistPath = path.join(__dirname, '../client/dist');
-app.use(express.static(clientDistPath));
+if (!process.env.VERCEL) {
+  app.use(express.static(clientDistPath));
+}
 
 // Helper de fuso horário de Brasília (UTC-3)
 function getBrazilDateStr(d = new Date()) {
@@ -1492,4 +1524,8 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;

@@ -11,8 +11,8 @@ export function getNeonPool() {
     pool = new pg.Pool({
       connectionString: NEON_URL,
       ssl: { rejectUnauthorized: false },
-      max: 10,
-      idleTimeoutMillis: 30000,
+      max: process.env.VERCEL ? 3 : 10,
+      idleTimeoutMillis: process.env.VERCEL ? 10000 : 30000,
       connectionTimeoutMillis: 15000
     });
     pool.on('error', (err) => {
@@ -98,12 +98,11 @@ export async function saveNeonDailySnapshot(data) {
   }
 }
 
-let isSaving = false;
-let pendingSavePayload = null;
+let saveQueue = Promise.resolve();
 
-export async function saveNeonDb(data, options = {}) {
+export function saveNeonDb(data, options = {}) {
   const p = getNeonPool();
-  if (!p || !data) return;
+  if (!p || !data) return Promise.resolve();
 
   const incomingCount = Array.isArray(data.sales) ? data.sales.length : 0;
 
@@ -112,34 +111,27 @@ export async function saveNeonDb(data, options = {}) {
     console.error(
       `[Neon Guard] BLOQUEADO! Tentativa de salvar ${incomingCount} vendas quando o Neon possui ${lastKnownNeonSalesCount} vendas.`
     );
-    return;
+    return Promise.resolve();
   }
 
-  if (isSaving) {
-    pendingSavePayload = { data, options };
-    return;
-  }
+  const jsonStr = JSON.stringify(data);
+  const runSave = async () => {
+    try {
+      await p.query(`
+        INSERT INTO crm_app_data (key, data, updated_at)
+        VALUES ('main', $1, NOW())
+        ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW();
+      `, [jsonStr]);
+      lastKnownNeonSalesCount = incomingCount;
 
-  isSaving = true;
-  try {
-    const jsonStr = JSON.stringify(data);
-    await p.query(`
-      INSERT INTO crm_app_data (key, data, updated_at)
-      VALUES ('main', $1, NOW())
-      ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW();
-    `, [jsonStr]);
-    lastKnownNeonSalesCount = incomingCount;
-
-    // Garante snapshot diário atualizado dentro do próprio Neon
-    saveNeonDailySnapshot(data).catch(() => {});
-  } catch (err) {
-    console.error('[Neon PostgreSQL] Erro ao salvar estado:', err.message);
-  } finally {
-    isSaving = false;
-    if (pendingSavePayload) {
-      const next = pendingSavePayload;
-      pendingSavePayload = null;
-      saveNeonDb(next.data, next.options);
+      // Garante snapshot diário atualizado dentro do próprio Neon
+      saveNeonDailySnapshot(data).catch(() => {});
+    } catch (err) {
+      console.error('[Neon PostgreSQL] Erro ao salvar estado:', err.message);
+      throw err;
     }
-  }
+  };
+
+  saveQueue = saveQueue.then(runSave, runSave);
+  return saveQueue;
 }

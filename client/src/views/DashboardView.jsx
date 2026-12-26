@@ -55,7 +55,8 @@ export default function DashboardView({
     : (metrics?.totalCommissions || 0);
 
   const myGoal = currentUser?.dailyGoal || 160.00;
-  const goalProgress = myGoal > 0 ? Math.min(100, Math.round((myGross / myGoal) * 100)) : 0;
+  const goalReached = myGoal > 0 && myGross >= myGoal;
+  const goalProgress = myGoal > 0 ? Math.min(100, Math.floor((myGross / myGoal) * 100)) : 0;
   const remainingForGoal = Math.max(0, myGoal - myGross);
 
   // Vendas a exibir na listagem rápida
@@ -167,11 +168,11 @@ export default function DashboardView({
             <div>
               <div className="flex items-center gap-2 text-gray-400 text-xs font-semibold uppercase tracking-wider mb-2">
                 <Target className="w-3.5 h-3.5 text-rose-500" />
-                <span>META DIÁRIA (R$ 160)</span>
+                <span>META DIÁRIA ({formatCurrency(myGoal)})</span>
               </div>
               <div className="text-2xl font-black text-white tracking-tight flex items-baseline gap-2">
                 <span>{goalProgress}%</span>
-                {goalProgress >= 100 && (
+                {goalReached && (
                   <span className="text-xs text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded">
                     Batida! 🎉
                   </span>
@@ -187,7 +188,7 @@ export default function DashboardView({
               </div>
               <div className="text-[11px] text-gray-400 flex items-center justify-between">
                 <span>{formatCurrency(myGross)}</span>
-                <span>/ R$ 160,00 no dia</span>
+                <span>/ {formatCurrency(myGoal)} no dia</span>
               </div>
             </div>
           </div>
@@ -252,14 +253,14 @@ export default function DashboardView({
                 <span>BÔNUS META</span>
               </div>
               <div className="text-2xl font-black text-emerald-400 tracking-tight">
-                {goalProgress >= 100 ? 'R$ 150,00' : 'R$ 0,00'}
+                {goalReached ? 'R$ 10,00+' : 'R$ 0,00'}
               </div>
             </div>
             <div className="text-[11px] text-gray-400 mt-3 pt-2 border-t border-[#20222f]">
               {remainingForGoal > 0 ? (
-                <span>Faltam {formatCurrency(remainingForGoal)} p/ meta de R$ 160</span>
+                <span>Faltam {formatCurrency(remainingForGoal)} · Padrão R$ 10+ (varia conforme o dia)</span>
               ) : (
-                <span className="text-emerald-400 font-bold">Bônus liberado!</span>
+                <span className="text-emerald-400 font-bold">Bônus liberado! Padrão R$ 10,00 (pode ser maior conforme o dia)</span>
               )}
             </div>
           </div>
